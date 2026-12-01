@@ -80,6 +80,13 @@
     }
     const missing = pictures.missing + videos.missing;
     if (!pictures.pictures.length && !videos.videos.length && !missing) throw new Error("这篇微博没有可下载的图片或视频");
+    const gated = pictures.gated || 0;
+    if (gated) {
+      const note = gated === pictures.pictures.length
+        ? `这篇微博的 ${gated} 张图片都是博主的付费/会员内容，微博只下发打码预览图，原图需要开通对应会员后才能查看`
+        : `其中 ${gated} 张图片是博主的付费/会员内容，微博只下发打码预览图，原图需要开通对应会员后才能查看`;
+      qualityWarning = qualityWarning ? `${qualityWarning}；${note}` : note;
+    }
     return { ...pictures, videos: videos.videos, missing, imageMissing: pictures.missing, videoMissing: videos.missing, qualityWarning,
       postId: String(source.idstr || source.id || context.id) };
   }

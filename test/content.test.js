@@ -113,3 +113,15 @@ test("补全详情失败时保留视频并显示原图缺失原因，不声称�
   assert.equal(result.data.imageMissing, 1);
   assert.match(result.data.qualityWarning, /图片详情补全失败.*Forbidden/);
 });
+
+test("付费/会员图片被服务端打码时如实提示，不声称能拿到原图", async () => {
+  const paid = "https://zzx.sinaimg.cn/wapb720/p.jpg?KID=imgbed&Expires=1&ssig=x";
+  const { result } = await resolve({ idstr: "123", pic_ids: ["a", "p"], pic_infos: {
+    a: { largest: { url: "https://zzx.sinaimg.cn/large/a.jpg?KID=imgbed&ssig=1" } },
+    p: { blur: { url: paid }, largest: { url: paid, width: 2048 }, original: { url: paid, width: 1080 }, large: { url: paid, width: 960 } }
+  } });
+  assert.equal(result.data.pictures.length, 2);
+  assert.equal(result.data.pictures[1].preview, true);
+  assert.equal(result.data.pictures[0].preview, undefined);
+  assert.match(result.data.qualityWarning, /其中 1 张图片是博主的付费\/会员内容/);
+});

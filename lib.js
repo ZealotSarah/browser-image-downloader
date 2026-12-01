@@ -7,6 +7,8 @@ globalThis.WeiboImages = (() => {
     if (!raw) return null;
     try {
       const url = new URL(raw.startsWith("//") ? `https:${raw}` : raw);
+      // The status API still hands out http:// CDN links for some posts.
+      if (url.protocol === "http:") url.protocol = "https:";
       return url.protocol === "https:" && IMAGE_HOST.test(url.hostname) ? url.href : null;
     } catch {
       return null;
@@ -15,11 +17,17 @@ globalThis.WeiboImages = (() => {
 
   function originalUrl(info) {
     if (!info || typeof info !== "object") return null;
-    const raw = imageUrl(info.original) || imageUrl(info.largest);
+    // pic_infos carries several renditions of the same photo. "largest"/"mw2000"
+    // hold the full-size file; "original" is often only the 1080px orj1080 copy
+    // and "large" can degrade to orj960.
+    const raw = imageUrl(info.largest) || imageUrl(info.mw2000) || imageUrl(info.original)
+      || imageUrl(info.large);
     if (!raw) return null;
     const url = new URL(raw);
-    // Weibo may label an orj1080-sized image as "original" in post data.
-    url.pathname = url.pathname.replace(/^\/orj1080\//i, "/large/");
+    // Weibo labels an orj1080-sized copy as "original" in older posts. The path
+    // can only be rewritten on unsigned links: signed links carry Expires/ssig
+    // bound to the path, so rewriting them turns the request into a 403.
+    if (!url.search) url.pathname = url.pathname.replace(/^\/orj1080\//i, "/large/");
     return url.href;
   }
 
@@ -35,12 +43,27 @@ globalThis.WeiboImages = (() => {
     return null;
   }
 
+  function renditionPath(info, key) {
+    try { return new URL(info?.[key]?.url).pathname.split("/")[1] || null; } catch { return null; }
+  }
+
+  /* Weibo withholds paid photos server-side: every rendition collapses to the
+     same blurred /wapb720/ preview and a `blur` field appears. No original path
+     exists in the response, and swapping the path returns 403. */
+  function isGated(info) {
+    if (!info || typeof info !== "object") return false;
+    if (info.blur) return true;
+    const folders = ["largest", "mw2000", "original", "large"].map(key => renditionPath(info, key)).filter(Boolean);
+    return folders.length >= 2 && new Set(folders).size === 1 && /^wapb?720$/i.test(folders[0]);
+  }
+
   function parseStatus(status) {
     let source = status;
     if (!hasPictures(source) && source?.retweeted_status) source = source.retweeted_status;
     const pictures = [];
     const seen = new Set();
     let missing = 0;
+    let gated = 0;
 
     function add(id, info) {
       const url = originalUrl(info);
@@ -53,7 +76,9 @@ globalThis.WeiboImages = (() => {
       seen.add(key);
       const liveUrl = livePhotoUrl(info);
       if (info?.type === "livephoto" && !liveUrl) missing++;
-      pictures.push({ id: key, url, ...(liveUrl ? { liveUrl } : {}) });
+      const preview = isGated(info);
+      if (preview) gated++;
+      pictures.push({ id: key, url, ...(liveUrl ? { liveUrl } : {}), ...(preview ? { preview: true } : {}) });
     }
 
     const mixedPictures = (source?.mix_media_info?.items || []).filter(item =>
@@ -77,7 +102,8 @@ globalThis.WeiboImages = (() => {
       author: String(source?.user?.screen_name || status?.user?.screen_name || "未知博主"),
       userId: String(source?.user?.idstr || source?.user?.id || status?.user?.idstr || status?.user?.id || "unknown"),
       pictures,
-      missing
+      missing,
+      gated
     };
   }
 
@@ -137,5 +163,5 @@ globalThis.WeiboImages = (() => {
     return url.href;
   }
 
-  return { imageUrl, alternateImageUrl, originalUrl, livePhotoUrl, parseStatus, safeSegment, normalizeSubfolder, extensionFromUrl, postIdFromUrl };
+  return { imageUrl, alternateImageUrl, originalUrl, isGated, livePhotoUrl, parseStatus, safeSegment, normalizeSubfolder, extensionFromUrl, postIdFromUrl };
 })();

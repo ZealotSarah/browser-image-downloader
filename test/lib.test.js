@@ -33,6 +33,40 @@ test("微博 original 字段中的 orj1080 地址改用完整尺寸", () => {
     "https://wx1.sinaimg.cn/large/005RkDaQly1ihvtybm8rmj33ls5itnpj.jpg");
 });
 
+test("pic_infos 优先取 largest / mw2000 而不是 1080 的 original", () => {
+  const info = {
+    original: { url: "https://zzx.sinaimg.cn/orj1080/aaa.jpg?KID=imgbed&Expires=1&ssig=x", width: 1080 },
+    largest: { url: "https://zzx.sinaimg.cn/large/aaa.jpg?KID=imgbed&Expires=1&ssig=y", width: 1770 },
+    mw2000: { url: "https://zzx.sinaimg.cn/mw2000/aaa.jpg?KID=imgbed&Expires=1&ssig=z", width: 1770 },
+    large: { url: "https://zzx.sinaimg.cn/orj960/aaa.jpg?KID=imgbed&Expires=1&ssig=w", width: 960 }
+  };
+  assert.equal(lib.originalUrl(info), info.largest.url);
+  assert.equal(lib.originalUrl({ ...info, largest: undefined }), info.mw2000.url);
+  assert.equal(lib.originalUrl({ original: info.original, large: info.large }), info.original.url);
+});
+
+test("带签名的 orj1080 地址不改写路径，避免 403", () => {
+  const signed = "https://zzx.sinaimg.cn/orj1080/bbb.jpg?KID=imgbed,photo&Expires=1827625617&ssig=jJozwqnx39&uid=1&referer=weibo.com";
+  assert.equal(lib.originalUrl({ original: { url: signed } }), signed);
+});
+
+test("接口给出的 http 图片地址升级为 https 后保留", () => {
+  assert.equal(lib.originalUrl({ largest: { url: "http://zzx.sinaimg.cn/large/ccc.jpg?KID=imgbed&ssig=1" } }),
+    "https://zzx.sinaimg.cn/large/ccc.jpg?KID=imgbed&ssig=1");
+  assert.equal(lib.imageUrl("http://wx1.sinaimg.cn/large/ddd.jpg"), "https://wx1.sinaimg.cn/large/ddd.jpg");
+  assert.equal(lib.imageUrl("http://evil.example.com/large/eee.jpg"), null);
+});
+
+test("识别被服务端打码的付费图片，所有规格都塌缩到同一预览路径", () => {
+  const paid = "https://zzx.sinaimg.cn/wapb720/fff.jpg?KID=imgbed&Expires=1&ssig=x";
+  const free = "https://zzx.sinaimg.cn/large/ggg.jpg?KID=imgbed&Expires=1&ssig=y";
+  assert.equal(lib.isGated({ blur: { url: paid }, largest: { url: paid }, original: { url: paid } }), true);
+  assert.equal(lib.isGated({ largest: { url: paid }, original: { url: paid }, large: { url: paid } }), true);
+  assert.equal(lib.isGated({ largest: { url: free }, original: { url: "https://zzx.sinaimg.cn/orj1080/ggg.jpg" } }), false);
+  assert.equal(lib.isGated({ largest: { url: free } }), false);
+  assert.equal(lib.isGated(null), false);
+});
+
 test("Live Photo 同时提取静态原图和对应的 MOV", () => {
   const video = "https://video.weibo.com/media/play?livephoto=https%3A%2F%2Flivephoto.us.sinaimg.cn%2Fclip.mov";
   const result = lib.parseStatus({

@@ -262,3 +262,13 @@ Chrome 的右键菜单点击信息提供页面 URL、图片 URL 等上下文，�
   - `collectPictures` 排除指向其他帖子链接的图片（推荐位），保留无链接的大图（详情页主图），并沿用尺寸、头像、`aria-hidden`、故事外链过滤。
   - 作者名兜底顺序：容器内 `header` 作者链接 → `/<user>/p/<id>/` 形式的地址。
 - 测试与实测：Instagram 15 项单测（信息流、无 article 详情页、推荐帖隔离、`img_index`、卡片重渲染、记录过期、独立图片查看器、空白右键、视频帖、混合帖）；`tools/instagram-live-check.mjs` 用 CDP `Extensions.loadUnpacked` 加载真实扩展，在未登录的真实页面上验证详情页（7 张轮播图、作者 gengeller）与信息流卡片（帖子 ID + 页面图）均正常，无异常。
+
+## 21. 微博图片规格与付费图（0.4.20）
+
+- 数据形状：`/ajax/statuses/show` 的 `pic_infos[id]` 带 `thumbnail`/`bmiddle`/`large`/`original`/`largest`/`mw2000`/`largecover`，每个都有独立 `url` + `width`/`height`。实测同一张图：`largest` 1770×3835（`/large/`）、`mw2000` 1770×3835（`/mw2000/`）、`original` 1080×2340（`/orj1080/`）、`large` 960×2080（`/orj960/`）。
+- 旧逻辑两个缺陷：`originalUrl` 只取 `original||largest`，把 1080 当原图；随后把 `/orj1080/` 改写成 `/large/`。图床现在对路径签名（`Expires`+`ssig`），改写即 403——而接口本来就会给出合法的 `/large/` 签名地址，改写纯属多余。
+- 另一处：`imageUrl` 只接受 `https:`，而接口对不少帖子返回 `http://zzx.sinaimg.cn/...`，这些图被整批丢弃并计入 `missing`，表现为“这篇微博没有可下载的图片”。
+- 0.4.20：`imageUrl` 对 `http:` 直接升级协议后保留；`originalUrl` 顺序改为 `largest → mw2000 → original → large`，只在**无查询串**时做 `orj1080 → large` 的历史兼容改写。
+- 付费图判定：博主开启付费/专属会员后，服务端不再下发原图——`pic_infos[id]` 出现 `blur`，且 `largest`/`mw2000`/`original`/`large` 全部塌缩到同一个 `/wapb720/` 预览路径（`width` 字段仍是 2048/2000/1080 等，具有误导性）。`isGated(info)` 以 `blur` 或“多规格同一 wapb720 路径”判定，`parseStatus` 返回 `gated` 计数并给对应 `picture.preview = true`。
+- 边界：这属于付费内容，扩展只保存服务端下发的打码预览并在提示中说明，不做任何签名绕过；改路径、换域名、伪造 `ssig` 均返回 403 且属于规避付费，不在实现范围内。
+- 验证：109 项单测（新增 `largest` 优先、签名地址不改写、http 升级、付费图识别、content 层提示）。新增 `tools/weibo-live-check.mjs`：CDP `Extensions.loadUnpacked` 加载真实扩展，在真实微博右键并走 `RESOLVE_MEDIA`。实测该帖第 1 张解析为 `https://zzx.sinaimg.cn/large/...`（1770×3835，浏览器内实测加载成功），其余 8 张标记 `preview`，`qualityWarning` 为“其中 8 张图片是博主的付费/会员内容……”。
